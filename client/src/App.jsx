@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { Send, User, Users, Circle, LogIn } from 'lucide-react';
 
-const socket = io('http://localhost:5000');
+const socket = io(import.meta.env.VITE_SERVER_URL || 'http://localhost:5000');
 
 function App() {
     const [username, setUsername] = useState('');
