@@ -5,6 +5,7 @@ const cors = require('cors');
 
 const app = express();
 app.use(cors());
+app.use(express.json());
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -14,48 +15,82 @@ const io = new Server(server, {
     }
 });
 
-let onlineUsers = new Map();
+// State
+let onlineUsers = new Map(); // socket.id -> { username, phone }
+let phoneToSocket = new Map(); // phone -> socket.id
+let pendingOtps = new Map(); // phone -> { otp, expires }
+
+// OTP Endpoints
+app.post('/api/send-otp', (req, res) => {
+    const { phone } = req.body;
+    if (!phone) return res.status(400).json({ error: 'Phone is required' });
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expires = Date.now() + 5 * 60 * 1000; // 5 mins
+
+    pendingOtps.set(phone, { otp, expires });
+    console.log(`[OTP] Generated for ${phone}: ${otp}`);
+
+    // Simulate SMS delay
+    setTimeout(() => {
+        res.status(200).json({ message: 'OTP sent successfully', otp: otp }); // In real app, don't return OTP in response
+    }, 1000);
+});
+
+app.post('/api/verify-otp', (req, res) => {
+    const { phone, otp } = req.body;
+    const record = pendingOtps.get(phone);
+
+    if (record && record.otp === otp && record.expires > Date.now()) {
+        pendingOtps.delete(phone);
+        res.status(200).json({ success: true });
+    } else {
+        res.status(400).json({ success: false, error: 'Invalid or expired OTP' });
+    }
+});
 
 io.on('connection', (socket) => {
     console.log(`User connected: ${socket.id}`);
 
-    socket.on('join', (username) => {
-        onlineUsers.set(socket.id, { username, id: socket.id });
+    socket.on('join', ({ username, phone }) => {
+        onlineUsers.set(socket.id, { username, phone });
+        phoneToSocket.set(phone, socket.id);
+
+        // Join a private room for this phone number
+        socket.join(phone);
+
         io.emit('userList', Array.from(onlineUsers.values()));
-        socket.broadcast.emit('message', {
-            user: 'System',
-            text: `${username} has joined the chat!`,
-            timestamp: new Date().toISOString()
-        });
+        console.log(`${username} (${phone}) joined`);
     });
 
-    socket.on('sendMessage', ({ text, recipientId }) => {
-        const user = onlineUsers.get(socket.id);
-        if (!user) return;
+    socket.on('sendMessage', (messageData) => {
+        const sender = onlineUsers.get(socket.id);
+        if (!sender) return;
 
-        const messageData = {
-            user: user.username,
-            from: socket.id,
-            text,
-            timestamp: new Date().toISOString(),
-            recipientId // null for public
+        const { recipientPhone, text, file, id, time } = messageData;
+
+        const fullMessage = {
+            ...messageData,
+            sender: 'other', // From recipient's perspective
+            fromPhone: sender.phone,
+            fromName: sender.username
         };
 
-        if (recipientId) {
-            // Private Message: Emit to recipient and sender
-            io.to(recipientId).emit('message', messageData);
-            socket.emit('message', messageData);
-        } else {
-            // Public Message: Broadcast to everyone
-            io.emit('message', messageData);
+        if (recipientPhone) {
+            // Send to recipient's phone room
+            socket.to(recipientPhone).emit('message', fullMessage);
+            // Simulate status update back to sender
+            setTimeout(() => {
+                socket.emit('statusUpdate', { msgId: id, status: 'delivered', phone: recipientPhone });
+            }, 500);
         }
     });
 
-    socket.on('typing', (isTyping) => {
-        const user = onlineUsers.get(socket.id);
-        if (user) {
-            socket.broadcast.emit('typing', {
-                username: user.username,
+    socket.on('typing', ({ recipientPhone, isTyping }) => {
+        const sender = onlineUsers.get(socket.id);
+        if (sender && recipientPhone) {
+            socket.to(recipientPhone).emit('typing', {
+                fromPhone: sender.phone,
                 isTyping
             });
         }
@@ -64,13 +99,9 @@ io.on('connection', (socket) => {
     socket.on('disconnect', () => {
         const user = onlineUsers.get(socket.id);
         if (user) {
+            phoneToSocket.delete(user.phone);
             onlineUsers.delete(socket.id);
             io.emit('userList', Array.from(onlineUsers.values()));
-            io.emit('message', {
-                user: 'System',
-                text: `${user.username} has left the chat.`,
-                timestamp: new Date().toISOString()
-            });
         }
         console.log(`User disconnected: ${socket.id}`);
     });
