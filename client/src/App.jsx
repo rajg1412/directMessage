@@ -8,7 +8,7 @@ import NewChatModal from './components/NewChatModal';
 const CONTACTS_KEY = 'whatsapp_contacts';
 const MESSAGES_KEY = 'whatsapp_messages';
 const USER_KEY = 'whatsapp_user';
-const SERVER_URL = 'http://localhost:5000';
+const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:5000';
 
 function App() {
     const [user, setUser] = useState(() => JSON.parse(localStorage.getItem(USER_KEY)) || null);
@@ -24,10 +24,9 @@ function App() {
     const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
 
     // Auth State
-    const [authState, setAuthState] = useState(user ? 'authenticated' : 'phone-input');
+    const [authState, setAuthState] = useState(user ? 'authenticated' : 'login');
     const [loginInput, setLoginInput] = useState({ name: '', phone: '' });
     const [isLoading, setIsLoading] = useState(false);
-    const [userOtp, setUserOtp] = useState('');
 
     const socketRef = useRef(null);
 
@@ -108,24 +107,28 @@ function App() {
         };
     }, [user, authState, selectedContact]);
 
-    const handleSendOtp = async (e) => {
+    const handleLogin = async (e) => {
         e.preventDefault();
         if (loginInput.name.trim() && loginInput.phone.trim()) {
             setIsLoading(true);
             try {
-                const response = await fetch(`${SERVER_URL}/api/send-otp`, {
+                // Optional: Check with server if needed
+                const response = await fetch(`${SERVER_URL}/api/login`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone: loginInput.phone })
+                    body: JSON.stringify(loginInput)
                 });
-                const data = await response.json();
+
                 if (response.ok) {
-                    setAuthState('otp-input');
-                    alert(`Real OTP Flow: Check your console or use this simulated SMS: ${data.otp}`);
+                    setUser(loginInput);
+                    setAuthState('authenticated');
                 } else {
-                    alert(data.error || 'Failed to send OTP');
+                    const data = await response.json();
+                    alert(data.error || 'Login failed');
                 }
             } catch (err) {
+                // If server is down or /api/login doesn't exist yet, we can either fail or proceed locally
+                // For now, let's treat it as a connection error but allow local login if the user prefers
                 alert('Connection error. Is the server running?');
             } finally {
                 setIsLoading(false);
@@ -133,34 +136,11 @@ function App() {
         }
     };
 
-    const handleVerifyOtp = async (e) => {
-        e.preventDefault();
-        setIsLoading(true);
-        try {
-            const response = await fetch(`${SERVER_URL}/api/verify-otp`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone: loginInput.phone, otp: userOtp })
-            });
-            const data = await response.json();
-            if (response.ok) {
-                setUser(loginInput);
-                setAuthState('authenticated');
-            } else {
-                alert(data.error || 'Invalid OTP');
-            }
-        } catch (err) {
-            alert('Verification error');
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
     const handleLogout = () => {
         if (window.confirm("Are you sure you want to log out?")) {
             localStorage.removeItem(USER_KEY);
             setUser(null);
-            setAuthState('phone-input');
+            setAuthState('login');
             setSelectedContact(null);
             if (socketRef.current) socketRef.current.disconnect();
         }
@@ -255,73 +235,37 @@ function App() {
                     </div>
                     <h1 className="text-3xl font-bold text-center mb-2">WhatsApp Web</h1>
 
-                    {authState === 'phone-input' ? (
-                        <>
-                            <p className="text-[#8696a0] text-center mb-8">Enter your details to start messaging</p>
-                            <form onSubmit={handleSendOtp} className="space-y-4">
-                                <div className="space-y-1.5">
-                                    <label className="text-xs font-semibold text-[#8696a0] ml-1 uppercase tracking-wider">Display Name</label>
-                                    <input
-                                        type="text"
-                                        placeholder="E.g. John Doe"
-                                        className="w-full px-4 py-3 rounded-xl bg-[#374248] border-none text-[#e9edef] focus:outline-none focus:ring-2 focus:ring-[#00a884] transition-all font-medium"
-                                        value={loginInput.name}
-                                        onChange={(e) => setLoginInput({ ...loginInput, name: e.target.value })}
-                                        required
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <label className="text-xs font-semibold text-[#8696a0] ml-1 uppercase tracking-wider">Phone Number</label>
-                                    <input
-                                        type="text"
-                                        placeholder="+1 234 567 890"
-                                        className="w-full px-4 py-3 rounded-xl bg-[#374248] border-none text-[#e9edef] focus:outline-none focus:ring-2 focus:ring-[#00a884] transition-all font-medium"
-                                        value={loginInput.phone}
-                                        onChange={(e) => setLoginInput({ ...loginInput, phone: e.target.value })}
-                                        required
-                                    />
-                                </div>
-                                <button
-                                    type="submit"
-                                    className="w-full py-4 px-6 bg-[#00a884] hover:bg-[#06cf9c] text-[#111b21] rounded-xl font-bold transition-all shadow-lg shadow-[#00a884]/10 active:scale-[0.98]"
-                                >
-                                    Get OTP
-                                </button>
-                            </form>
-                        </>
-                    ) : (
-                        <>
-                            <p className="text-[#8696a0] text-center mb-4">Enter the 6-digit code sent to<br /><span className="text-[#e9edef] font-medium">{loginInput.phone}</span></p>
-                            <form onSubmit={handleVerifyOtp} className="space-y-6">
-                                <input
-                                    type="text"
-                                    maxLength="6"
-                                    placeholder="· · · · · ·"
-                                    className="w-full px-4 py-4 rounded-xl bg-[#374248] border-none text-[#e9edef] text-center text-3xl tracking-[1.5rem] focus:outline-none focus:ring-2 focus:ring-[#00a884] transition-all font-bold placeholder:text-[#4a555c]"
-                                    value={userOtp}
-                                    onChange={(e) => setUserOtp(e.target.value.replace(/\D/g, ''))}
-                                    autoFocus
-                                    required
-                                />
-                                <div className="space-y-3">
-                                    <button
-                                        type="submit"
-                                        disabled={userOtp.length !== 6}
-                                        className="w-full py-4 px-6 bg-[#00a884] hover:bg-[#06cf9c] disabled:opacity-50 disabled:hover:bg-[#00a884] text-[#111b21] rounded-xl font-bold transition-all shadow-lg shadow-[#00a884]/10 active:scale-[0.98]"
-                                    >
-                                        Verify & Login
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setAuthState('phone-input')}
-                                        className="w-full py-2 text-[#00a884] font-medium hover:underline text-sm"
-                                    >
-                                        Edit Number
-                                    </button>
-                                </div>
-                            </form>
-                        </>
-                    )}
+                    <p className="text-[#8696a0] text-center mb-8">Enter your details to start messaging</p>
+                    <form onSubmit={handleLogin} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-[#8696a0] ml-1 uppercase tracking-wider">Display Name</label>
+                            <input
+                                type="text"
+                                placeholder="E.g. John Doe"
+                                className="w-full px-4 py-3 rounded-xl bg-[#374248] border-none text-[#e9edef] focus:outline-none focus:ring-2 focus:ring-[#00a884] transition-all font-medium"
+                                value={loginInput.name}
+                                onChange={(e) => setLoginInput({ ...loginInput, name: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-[#8696a0] ml-1 uppercase tracking-wider">Phone Number</label>
+                            <input
+                                type="text"
+                                placeholder="+1 234 567 890"
+                                className="w-full px-4 py-3 rounded-xl bg-[#374248] border-none text-[#e9edef] focus:outline-none focus:ring-2 focus:ring-[#00a884] transition-all font-medium"
+                                value={loginInput.phone}
+                                onChange={(e) => setLoginInput({ ...loginInput, phone: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            className="w-full py-4 px-6 bg-[#00a884] hover:bg-[#06cf9c] text-[#111b21] rounded-xl font-bold transition-all shadow-lg shadow-[#00a884]/10 active:scale-[0.98]"
+                        >
+                            Login
+                        </button>
+                    </form>
                 </div>
             </div>
         );

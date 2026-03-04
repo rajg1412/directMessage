@@ -18,35 +18,12 @@ const io = new Server(server, {
 // State
 let onlineUsers = new Map(); // socket.id -> { username, phone }
 let phoneToSocket = new Map(); // phone -> socket.id
-let pendingOtps = new Map(); // phone -> { otp, expires }
 
-// OTP Endpoints
-app.post('/api/send-otp', (req, res) => {
-    const { phone } = req.body;
-    if (!phone) return res.status(400).json({ error: 'Phone is required' });
-
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expires = Date.now() + 5 * 60 * 1000; // 5 mins
-
-    pendingOtps.set(phone, { otp, expires });
-    console.log(`[OTP] Generated for ${phone}: ${otp}`);
-
-    // Simulate SMS delay
-    setTimeout(() => {
-        res.status(200).json({ message: 'OTP sent successfully', otp: otp }); // In real app, don't return OTP in response
-    }, 1000);
-});
-
-app.post('/api/verify-otp', (req, res) => {
-    const { phone, otp } = req.body;
-    const record = pendingOtps.get(phone);
-
-    if (record && record.otp === otp && record.expires > Date.now()) {
-        pendingOtps.delete(phone);
-        res.status(200).json({ success: true });
-    } else {
-        res.status(400).json({ success: false, error: 'Invalid or expired OTP' });
-    }
+// Login Endpoint (Optional, can be used for extra validation)
+app.post('/api/login', (req, res) => {
+    const { name, phone } = req.body;
+    if (!name || !phone) return res.status(400).json({ error: 'Name and Phone are required' });
+    res.status(200).json({ success: true, user: { name, phone } });
 });
 
 io.on('connection', (socket) => {
